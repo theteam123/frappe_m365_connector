@@ -299,3 +299,6 @@ ignore_links_on_delete = ["M365 Email Sync Log", "Email Queue", "Communication"]
 # 	"Logging DocType Name": 30  # days to retain logs
 # }
 
+
+# NOTE: Validate each recipient after core status commits, then preserve its native transport.
+override_email_send = "m365email.m365email.email_queue_override.SendWithDocumentGuards"
