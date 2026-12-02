@@ -56,7 +56,7 @@ class TestQueueDocumentGuard(TestCase):
 		server = Mock()
 		queue = Mock(flags=frappe._dict(document_guard_smtp_server=server))
 		queue.get_email_account.return_value.service = "SMTP"
-		with patch("frappe.in_test", False), patch(
+		with patch("frappe.in_test", False, create=True), patch(
 			"m365email.m365email.email_queue_override.RunQueueDocumentGuards"
 		) as guard:
 			SendWithDocumentGuards(queue, "sender@example.invalid", "qa@example.invalid", b"MIME")
@@ -86,7 +86,7 @@ class TestQueueDocumentGuard(TestCase):
 		queue = Mock(flags=frappe._dict(document_guard_mail_client=client))
 		queue.reference_doctype = "Newsletter"
 		queue.get_email_account.return_value.service = "Frappe Mail"
-		with patch("frappe.in_test", False), patch(
+		with patch("frappe.in_test", False, create=True), patch(
 			"m365email.m365email.email_queue_override.RunQueueDocumentGuards"
 		):
 			SendWithDocumentGuards(queue, "sender@example.invalid", "qa@example.invalid", b"MIME")
