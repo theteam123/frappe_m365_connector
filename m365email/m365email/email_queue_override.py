@@ -18,6 +18,11 @@ class M365EmailQueue(EmailQueue):
 			smtp_server_instance: SMTP server instance (for non-M365 emails)
 			**kwargs: Additional parameters (e.g., force_send) to support different Frappe versions
 		"""
+		# NOTE: Host apps validate queued document snapshots again before any transport,
+		# including delayed sends and explicit retries. A refusal must stop delivery.
+		for method in frappe.get_hooks("email_queue_before_send"):
+			frappe.get_attr(method)(self)
+
 		# Check if this email is marked for M365 sending
 		if getattr(self, 'm365_send', 0) == 1:
 			print(f"M365 Email: Sending '{self.name}' via M365 Graph API")
