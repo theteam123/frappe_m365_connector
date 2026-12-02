@@ -256,7 +256,7 @@ def FileEmailToRecord(
 		activity: For "create new" Supplier Quote, an optional Activity on the job; every
 			imported line goes under it (Paul, 2026-11-23).
 		supplier_quote_number: For "create new" Supplier Quote, the supplier's own quote number.
-			Required (Paul, 2026-11-26).
+			When blank it is read from the email and its PDFs (Paul, 2026-12-02).
 
 	Returns:
 		{success, communication, files, message, record, record_url} describing what was
@@ -269,7 +269,7 @@ def FileEmailToRecord(
 			return FileEmailToRecord(
 				target_doctype, target_name, subject, sender, recipients, sent_date, body_html,
 				save_email, comment, create_new, new_name, new_email, attachments, project, supplier,
-				"", contact, submission, activity,
+				"", contact, submission, activity, supplier_quote_number,
 			)
 		# NOTE: The job is part of the key, so a quote for a second job is not mistaken for a repeat.
 		return RunOncePerEmail(f"create-{target_doctype}-{project}", message_id, createOnce)
@@ -312,7 +312,7 @@ def FileEmailToRecord(
 			# NOTE: Not called "sender": that is this endpoint's sender address, used below.
 			senderDetails = {
 				"name": new_name, "email": new_email, "body_html": body_html, "sent_date": sent_date,
-				"contact": contactName or "",
+				"contact": contactName or "", "subject": subject,
 			}
 			jobPlace = {"submission": submission, "activity": activity}
 			recordDoctype, recordName, creationNote = CreateSupplierQuoteFromEmail(

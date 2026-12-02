@@ -79,6 +79,11 @@ const state = {
 	guessedSupplier: null, // {value, label} — the supplier the person works for, if known
 	peopleRun: 0, // increments per supplier re-guess, so a stale reply is ignored
 	isDone: false, // the current choice has been filed: the button stays greyed until it changes
+	quoteNumberAuto: "", // the quote number the panel filled in itself (the person may replace it)
+	quoteNumberRead: "", // the supplier's quote number ERP read from the email and its PDFs
+	quoteOffered: false, // "This looks like a supplier quote" was offered once for this email
+	typeChosenByUser: false, // the person changed the type: detection never overrides them
+	startType: "", // the type the panel opened on, to go back to when "No" is pressed
 };
 
 // Microsoft 365 sign-on. On desktop Outlook the Office host brokers a token
@@ -501,6 +506,7 @@ function updateModeForType() {
 	$("results").innerHTML = "";
 	hide("chosen");
 	hide("suggestion");
+	hide("quoteQuestion");
 	hide("quoteFields");
 	hide("invoiceFields");
 	hide("openRecord");
@@ -598,6 +604,73 @@ function fillInvoiceDetails(invoice, subject) {
 function setSuggestion(text) {
 	$("suggestion").textContent = text;
 	show("suggestion");
+}
+
+/* ---- Supplier quote: spot a quote email and read its number (Paul, 2026-12-02) ---- */
+
+// Ask ERP whether this email is a supplier's quote, from the subject and body first; only if
+// that leaves the quote number unknown, read the PDFs too (fetching attachments is the slow
+// part). A quote email opens on "Supplier Quote" and asks whether to save it.
+async function detectSupplierQuote() {
+	if (!hasTypeOption(QUOTE_TYPE)) return;
+	state.startType = $("doctype").value;
+	const meta = emailMeta();
+	try {
+		const params = { subject: meta.subject, body_html: await getEmailBodyHtml() };
+		let detection = await apiPost("procurement:DetectSupplierQuote", params);
+		applyQuoteDetection(detection);
+		const hasPdf = state.attachments.some((attachment) =>
+			PDF_NAME_PATTERN.test(attachment.name)
+		);
+		if (detection.quote_number || !hasPdf || INVOICE_WORD_PATTERN.test(meta.subject)) return;
+		params.attachments = JSON.stringify(await readAttachmentPayload(true));
+		detection = await apiPost("procurement:DetectSupplierQuote", params);
+		applyQuoteDetection(detection);
+	} catch {
+		/* nothing is pre-filled: the person picks the type and types the number themselves */
+	}
+}
+
+function applyQuoteDetection(detection) {
+	if (detection.quote_number) state.quoteNumberRead = detection.quote_number;
+	fillAutoQuoteNumber(state.quoteNumberRead);
+	if (!detection.is_quote || state.quoteOffered) return;
+	// Never take over from the person: a type or record they chose stays.
+	if (state.typeChosenByUser || state.target) return;
+	state.quoteOffered = true;
+	$("doctype").value = QUOTE_TYPE;
+	updateModeForType();
+	show("quoteQuestion");
+}
+
+// Fill the quote number box, unless the person has typed their own.
+function fillAutoQuoteNumber(number) {
+	if (!number) return;
+	const box = $("supplierQuoteNumber");
+	const current = box.value.trim();
+	if (current && current !== state.quoteNumberAuto) return;
+	box.value = number;
+	state.quoteNumberAuto = number;
+	refreshFileButton();
+}
+
+function hasTypeOption(doctype) {
+	return Array.from($("doctype").options).some((option) => option.value === doctype);
+}
+
+// "Yes": set up the new supplier quote, with the number already read.
+function acceptQuoteSuggestion() {
+	hide("quoteQuestion");
+	chooseCreateNew();
+	$("projectSearch").focus();
+}
+
+// "No": back to the type the panel opened on.
+function declineQuoteSuggestion() {
+	hide("quoteQuestion");
+	state.typeChosenByUser = true;
+	$("doctype").value = state.startType;
+	updateModeForType();
 }
 
 function isEnteringInvoice() {
@@ -769,7 +842,10 @@ function chooseSupplier(row) {
 async function showQuoteFields() {
 	state.project = null;
 	state.supplier = null;
-	$("supplierQuoteNumber").value = guessSupplierQuoteNumber(emailMeta().subject);
+	// ERP's read of the email and its PDF wins; the subject guess covers the wait for it.
+	const number = state.quoteNumberRead || guessSupplierQuoteNumber(emailMeta().subject);
+	$("supplierQuoteNumber").value = number;
+	state.quoteNumberAuto = number;
 	clearSubmission();
 	setJobPickersEnabled(false);
 	hide("projectChosen");
@@ -910,6 +986,7 @@ function chooseTarget(doctype, row) {
 	$("search").value = "";
 	hide("createNew");
 	hide("quoteFields");
+	hide("quoteQuestion");
 	$("chosen").textContent = `→ ${row.label}${row.sublabel ? " · " + row.sublabel : ""}`;
 	show("chosen");
 	// A chosen order can take the email as its supplier invoice.
@@ -930,11 +1007,9 @@ function refreshFileButton() {
 	if (doctype === TICKET_TYPE) hasContent = wantsEmail || hasComment;
 	// A new quote needs its job; an invoice needs the supplier's invoice number.
 	const isNewQuote = doctype === QUOTE_TYPE && state.target && state.target.create;
-	// A new quote also needs the supplier's own quote number (Paul, 2026-11-26).
-	if (isNewQuote) {
-		hasContent = hasContent && Boolean(state.project);
-		hasContent = hasContent && $("supplierQuoteNumber").value.trim() !== "";
-	}
+	// The supplier's quote number is not needed: a blank one is read from the email and its
+	// PDF (Paul, 2026-12-02).
+	if (isNewQuote) hasContent = hasContent && Boolean(state.project);
 	if (isEnteringInvoice()) hasContent = $("invoiceNumber").value.trim() !== "";
 	// Paul, 2026-11-07: after success the button greys out and says so, so nobody presses it
 	// again thinking nothing happened. Choosing something else brings it back.
@@ -1149,6 +1224,7 @@ async function enterFilingView(user) {
 	await guessPeople();
 	await populateDoctypes();
 	refreshFileButton();
+	detectSupplierQuote();
 }
 
 async function doSignIn() {
@@ -1176,7 +1252,12 @@ function wireEvents() {
 	$("loginBtn").addEventListener("click", doSignIn);
 	$("signOutBtn").addEventListener("click", signOut);
 	$("search").addEventListener("input", onSearchInput);
-	$("doctype").addEventListener("change", updateModeForType);
+	$("doctype").addEventListener("change", () => {
+		state.typeChosenByUser = true;
+		updateModeForType();
+	});
+	$("quoteYes").addEventListener("click", acceptQuoteSuggestion);
+	$("quoteNo").addEventListener("click", declineQuoteSuggestion);
 	$("createNew").addEventListener("click", chooseCreateNew);
 	$("saveEmail").addEventListener("change", refreshFileButton);
 	$("comment").addEventListener("input", refreshFileButton);
