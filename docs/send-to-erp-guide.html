@@ -267,9 +267,16 @@
       <div class="n">6</div>
       <div class="txt">
         <h4>Procurement: a supplier's quote</h4>
-        <p>Choose <strong>Supplier Quote</strong> as the Type. To file the email on a quote that already
-        exists, search for it. To make a new one, click <strong>Create new supplier quote from this
-        email</strong>, then pick the <strong>Job</strong> and type the <strong>Supplier quote number</strong>: the supplier's own number, from their quote. It is required, and is filled in when the subject has one (for example "Quote 12345"); check it and correct it if needed.</p>
+        <p>When the email is plainly a supplier's quote (the subject says quote, or the PDF is headed
+        as one), the panel opens on <strong>Supplier Quote</strong> and asks <em>"Save it as a new
+        supplier quote?"</em>. Click <strong>Yes, save it</strong>, or <strong>No</strong> to go back.
+        Otherwise choose <strong>Supplier Quote</strong> as the Type yourself. To file the email on a
+        quote that already exists, search for it. To make a new one, click <strong>Create new supplier
+        quote from this email</strong>, then pick the <strong>Job</strong>. The <strong>Supplier quote
+        number</strong> is read from the subject or the quote PDF (for example "Quotation No.
+        MBL105263"); check it and correct it if needed. You don't have to type it: if it is blank, ERP
+        reads it from the PDF when the quote is created, and labels it No_Number_&lt;date&gt; when the
+        PDF has none.</p>
         <p>The supplier is filled in from the sender's contact when ERP knows their company. If it
         doesn't, pick the supplier, or leave it blank and ERP reads it from the quote PDF (by ABN, then
         email address). The sender becomes the quote's supplier contact, and the PDF is attached. Click

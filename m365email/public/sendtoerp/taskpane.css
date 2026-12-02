@@ -116,3 +116,27 @@ legend { font-weight: 600; padding: 0 4px; }
 .env--unknown { background: #f3f4f6; color: var(--muted); }
 .hint { font-size: 12px; margin: 2px 0 4px; }
 .results li.result-heading { color: var(--muted); font-size: 12px; cursor: default; background: transparent; }
+
+/* "This looks like a supplier quote" question (Paul, 2026-12-02). */
+.question {
+	margin-top: 8px;
+	padding: 8px 12px;
+	background: #ecfdf5;
+	border-left: 4px solid var(--ok);
+	border-radius: 6px;
+}
+.question p { margin: 0 0 8px; font-weight: 600; }
+.question-actions { display: flex; gap: 8px; }
+button.secondary {
+	min-height: 32px;
+	padding: 6px 14px;
+	background: #fff;
+	color: var(--ok);
+	border: 1px solid var(--ok);
+	border-radius: 6px;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+}
+button.secondary:hover { background: #d1fae5; }
+button.secondary:focus-visible, button.link:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
