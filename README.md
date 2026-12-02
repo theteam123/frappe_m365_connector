@@ -479,3 +479,7 @@ MIT License - See LICENSE file for details
 
 **Built with ❤️ for the Frappe community**
 
+
+Host apps may register `email_queue_before_send` callbacks to check a queued
+business-document snapshot immediately before Graph or SMTP delivery. Exceptions
+stop transport, including retries; the connector contains no Purchase Order rules.
