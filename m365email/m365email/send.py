@@ -6,11 +6,12 @@ Email sending module for M365 Email Integration
 Handles sending emails via Microsoft Graph API instead of SMTP
 """
 
-import frappe
-from frappe import _
 from email import message_from_bytes, policy
 from email.utils import parseaddr
+
+import frappe
 from frappe.email.doctype.email_queue.email_queue import SendMailContext
+
 from m365email.m365email.auth import get_access_token
 from m365email.m365email.graph_api import send_mime_as_user
 from m365email.m365email.provisioning import (
@@ -321,6 +322,9 @@ def build_mime_for_recipient(ctx, recipient_email, sender_mailbox):
 	(show_as_cc is a display list, not an address list), so the envelope Graph
 	derives from the headers is exactly this recipient.
 	"""
+	from m365email.m365email.email_queue_override import RunQueueDocumentGuards
+
+	RunQueueDocumentGuards(ctx.queue_doc)
 	mime_message = ctx.build_message(recipient_email)
 	return apply_sending_mailbox(mime_message, sender_mailbox)
 
