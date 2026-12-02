@@ -6,7 +6,7 @@
 	<title>Send to ERP</title>
 	<script src="https://appsforoffice.microsoft.com/lib/1.1/hosted/office.js"></script>
 	<script src="msal-browser.min.js"></script>
-	<link rel="stylesheet" href="taskpane.css?v=13" />
+	<link rel="stylesheet" href="taskpane.css?v=14" />
 </head>
 <body>
 	<main id="app">
@@ -43,6 +43,13 @@
 				<label for="search" id="findLabel">Find record</label>
 				<input id="search" type="text" placeholder="Start typing…" autocomplete="off" />
 				<ul id="results" class="results"></ul>
+				<div id="quoteQuestion" class="question hidden" role="status">
+					<p>This email looks like a supplier quote. Save it as a new supplier quote?</p>
+					<div class="question-actions">
+						<button type="button" id="quoteYes" class="secondary">Yes, save it</button>
+						<button type="button" id="quoteNo" class="secondary">No</button>
+					</div>
+				</div>
 				<button type="button" id="createNew" class="link hidden"></button>
 				<p id="chosen" class="chosen hidden"></p>
 				<p id="suggestion" class="muted hidden" role="status"></p>
@@ -81,9 +88,9 @@
 					<ul id="activityResults" class="results"></ul>
 					<p id="activityChosen" class="chosen hidden"></p>
 					<button id="activityClear" type="button" class="link hidden">Clear activity</button>
-					<label for="supplierQuoteNumber">Supplier quote number <span class="muted">(required)</span></label>
-					<p id="supplierQuoteNumberHint" class="muted hint">The supplier's own quote number, from their quote.</p>
-					<input id="supplierQuoteNumber" type="text" required aria-required="true" aria-describedby="supplierQuoteNumberHint" autocomplete="off" />
+					<label for="supplierQuoteNumber">Supplier quote number</label>
+					<p id="supplierQuoteNumberHint" class="muted hint">Read from the supplier's quote. Change it if it's wrong; if it's blank, ERP reads it from the PDF when you create the quote.</p>
+					<input id="supplierQuoteNumber" type="text" aria-describedby="supplierQuoteNumberHint" autocomplete="off" />
 					<label for="supplierSearch">Supplier</label>
 					<p id="supplierHint" class="muted hint"></p>
 					<input id="supplierSearch" type="text" placeholder="Search suppliers…" autocomplete="off" />
@@ -118,6 +125,6 @@
 		</section>
 	</main>
 
-	<script src="taskpane.js?v=13"></script>
+	<script src="taskpane.js?v=14"></script>
 </body>
 </html>

@@ -29,6 +29,7 @@ from frappe import _
 
 from m365email.m365email import send_to_erp as filing
 from m365email.m365email import send_to_erp_people as people
+from m365email.m365email import send_to_erp_quote_detect as quote_detect
 
 SUPPLIER_QUOTE = "Supplier Quote"
 PURCHASE_ORDER = "Purchase Order"
@@ -42,6 +43,7 @@ MAX_DETECTION_PDF_BYTES = 10 * 1024 * 1024
 MAX_DETECTION_PDFS = 5
 MAX_EMAIL_TEXT_CHARS = 50000
 MAX_SUBJECT_CHARS = 1000
+BODY_HTML_MARGIN = 4
 PDF_SIGNATURE = b"%PDF"
 PDF_EXTENSION = ".pdf"
 AUTO_IMPORT_SAVEPOINT = "sendtoerp_quote_autoimport"
@@ -94,6 +96,58 @@ def SuggestTarget(
 	suggestion = SuggestPurchaseOrder(sources)
 	suggestion["invoice"] = ReadInvoiceDetails(sources)
 	return suggestion
+
+
+
+@frappe.whitelist()
+def DetectSupplierQuote(subject: str = "", body_html: str = "", attachments: str = "[]") -> dict:
+	"""Whether the open email is a supplier's quote, and its quote number, for the add-in.
+
+	Paul, 2026-12-02: a plain quote email opens with "Supplier Quote" chosen and asks whether to
+	save it, with the supplier's quote number already filled in.
+
+	Args:
+		subject: Email subject.
+		body_html: Email body.
+		attachments: JSON list of {file_name, content_base64}; only PDFs are read. The add-in
+			sends them only when the subject and body do not settle it, because fetching
+			attachments is the slow part.
+
+	Returns:
+		{is_quote, quote_number}: quote_number is "" when none is clearly labelled.
+	"""
+	empty = {"is_quote": False, "quote_number": ""}
+	if not IsErpInstalled() or not frappe.has_permission(SUPPLIER_QUOTE, "create"):
+		return empty
+
+	documents = DecodeDetectionPDFs(filing._ParseAttachments(attachments))
+	subjectText, bodyText, pdfTexts = ReadEmailTexts(subject, body_html, documents)
+	return {
+		"is_quote": quote_detect.LooksLikeQuote(subjectText, pdfTexts),
+		"quote_number": quote_detect.ReadQuoteNumber(subjectText, bodyText, pdfTexts),
+	}
+
+
+
+def ReadQuoteNumberFromEmail(subject: str, bodyHTML: str, documents: list[bytes]) -> str:
+	"""The supplier's quote number read from the email and its PDFs, or "" when not found."""
+	subjectText, bodyText, pdfTexts = ReadEmailTexts(subject, bodyHTML, documents)
+	return quote_detect.ReadQuoteNumber(subjectText, bodyText, pdfTexts)
+
+
+
+def ReadEmailTexts(
+	subject: str, bodyHTML: str, documents: list[bytes]
+) -> tuple[str, str, list[str]]:
+	"""(subject, body, [PDF texts]) as plain text, each capped like BuildEmailTextSources."""
+	from frappe.core.utils import html2text
+
+	subjectText = (subject or "")[:MAX_SUBJECT_CHARS]
+	# NOTE: The HTML is cut before converting, so a huge body costs no more than a big one.
+	#       The margin keeps the text after tags are stripped close to the cap.
+	bodyHTMLCapped = (bodyHTML or "")[:MAX_EMAIL_TEXT_CHARS * BODY_HTML_MARGIN]
+	bodyText = html2text(bodyHTMLCapped)[:MAX_EMAIL_TEXT_CHARS]
+	return subjectText, bodyText, [ReadPDFText(content) for content in documents]
 
 
 
@@ -195,7 +249,7 @@ def CreateSupplierQuoteFromEmail(
 			is a Contact the user picked, or "" to find or create one for that person.
 		attachmentList: The parsed attachments; PDFs among them are read for the supplier.
 		jobPlace: {submission, activity} the user picked on the job, either or both optional.
-		supplierQuoteNumber: The supplier's own quote number. Required (Paul, 2026-11-26).
+		supplierQuoteNumber: The supplier's own quote number, or "" to read it from the email.
 
 	Returns:
 		("Supplier Quote", quote name, a sentence saying how the supplier was found).
@@ -210,14 +264,18 @@ def CreateSupplierQuoteFromEmail(
 		message = _("You do not have permission to create a Supplier Quote.")
 		frappe.throw(message, frappe.PermissionError)
 
+	# NOTE: Not required any more (Paul, 2026-12-02). A blank number is read from the email; if
+	#       none is labelled there either, erp gives the quote its No_Number_ddmmyyyy label.
+	documents = DecodeDetectionPDFs(attachmentList)
 	quoteNumber = (supplierQuoteNumber or "").strip()
 	if not quoteNumber:
-		frappe.throw(_("Enter the supplier's own quote number before creating the quote."))
+		quoteNumber = ReadQuoteNumberFromEmail(
+			sender.get("subject") or "", sender.get("body_html") or "", documents,
+		)
 
 	contactName = people.ResolveChosenContact(sender.get("contact") or "")
 	people.AssertNotColleague(contactName)
 	contactName = contactName or people.FindContactForEmail(sender["email"])
-	documents = DecodeDetectionPDFs(attachmentList)
 	detection = ResolveQuoteSupplier(supplier or None, contactName, documents)
 	if not detection:
 		message = _("Couldn't tell which supplier this quote is from. Pick the supplier.")
