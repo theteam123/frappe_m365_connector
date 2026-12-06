@@ -23,4 +23,7 @@ jobs:
       - name: Install framework and connector dependencies
         run: pip install ./framework -e .
       - name: Verify automatic provisioning and mailbox failure handling
-        run: python -m unittest -v m365email.m365email.test_provisioning
+        run: |
+          mkdir -p "$RUNNER_TEMP/mail-tests/sites" "$RUNNER_TEMP/mail-tests/logs"
+          cd "$RUNNER_TEMP/mail-tests/sites"
+          python -m unittest -v m365email.m365email.test_provisioning m365email.m365email.test_queue_document_guard
