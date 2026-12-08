@@ -51,6 +51,14 @@ SECONDARY_FIELDS = {
 	"Contact": "email_id",
 	"Candidate": "email_address",
 	"Employee": "work_email_address",
+	"Organisation": "email_address",
+	"Supplier": "email_id",
+}
+ORGANISATION_TARGETS = {"Client Organisation": "client", "Supplier Organisation": "supplier"}
+PERSON_EMAIL_FIELDS = {
+	"Candidate": ("email_address", "work_email_address"),
+	"Employee": ("personal_email_address", "work_email_address"),
+	"Supplier": ("email_id", "email_address"),
 }
 
 # Special pseudo-target: rather than an existing record, the user picks a person
@@ -121,7 +129,11 @@ def GetPickableDoctypes() -> list[dict]:
 		List of {doctype, label} the user has read permission on, in picker order.
 	"""
 	pickable = []
+	hasOrganisation = bool(frappe.db.exists("DocType", "Organisation"))
+	hasOrganisation = hasOrganisation and frappe.has_permission("Organisation", "read")
 	for doctype in DEFAULT_PICKABLE_DOCTYPES:
+		if doctype == "Contact" or (doctype == "Supplier" and hasOrganisation):
+			continue  # Existing clients may still file against Contact; it is no longer in the picker.
 		if not frappe.db.exists("DocType", doctype):
 			continue
 
@@ -129,6 +141,10 @@ def GetPickableDoctypes() -> list[dict]:
 			continue
 
 		pickable.append({"doctype": doctype, "label": _(doctype)})
+
+	if hasOrganisation:
+		for target, field in ORGANISATION_TARGETS.items():
+			pickable.append({"doctype": target, "label": _(field.title())})
 
 	if frappe.has_permission(TASK_TARGET, "create"):
 		pickable.append({"doctype": TASK_TARGET, "label": _(TASK_TARGET_LABEL)})
@@ -165,6 +181,9 @@ def SearchTargets(target_doctype: Optional[str] = None, txt: str = "") -> list[d
 		frappe.throw(_("No target type was provided."))
 
 	_GuardPickableDoctype(doctype)
+	organisationKind = ORGANISATION_TARGETS.get(doctype)
+	if organisationKind:
+		doctype = "Organisation"
 
 	# The Task/To-Do target searches people to assign to, not existing records.
 	if doctype == TASK_TARGET:
@@ -198,9 +217,14 @@ def SearchTargets(target_doctype: Optional[str] = None, txt: str = "") -> list[d
 		orFilters["name"] = ["like", f"%{searchText}%"]
 		if titleField and titleField != "name":
 			orFilters[titleField] = ["like", f"%{searchText}%"]
+		searchFields = PERSON_EMAIL_FIELDS.get(doctype, (secondaryField,))
+		for field in searchFields:
+			if field and frappe.get_meta(doctype).has_field(field):
+				orFilters[field] = ["like", f"%{searchText}%"]
 
 	records = frappe.get_list(
 		doctype,
+		filters={organisationKind: 1} if organisationKind else None,
 		or_filters=orFilters or None,
 		fields=fields,
 		limit_page_length=MAX_SEARCH_RESULTS,
@@ -210,7 +234,36 @@ def SearchTargets(target_doctype: Optional[str] = None, txt: str = "") -> list[d
 	results = [_FormatSearchRow(row, titleField, secondaryField) for row in records]
 	if doctype in SUPPLIER_SUBLABEL_DOCTYPES:
 		AddSupplierSublabels(doctype, records, results)
+	if organisationKind == "supplier" and "@" in searchText:
+		contactName = people.FindContactForEmail(searchText)
+		supplier = people.GuessSupplier(contactName, searchText)
+		if supplier and all(row["value"] != supplier["value"] for row in results):
+			results.insert(0, {**supplier, "sublabel": searchText})
+		results = results[:MAX_SEARCH_RESULTS]
+	if organisationKind == "client" and "@" in searchText:
+		client = FindClientForSender(searchText)
+		if client and all(row["value"] != client["value"] for row in results):
+			results.insert(0, {**client, "sublabel": searchText})
+		results = results[:MAX_SEARCH_RESULTS]
 	return results
+
+
+
+def FindClientForSender(email: str) -> "dict | None":
+	"""Resolve a readable sender contact's company through the normal organisation permissions."""
+	contactName = people.FindContactForEmail(email)
+	if not contactName:
+		return None
+	organisation = frappe.db.get_value("Contact", contactName, "company_name")
+	if not organisation:
+		return None
+	rows = frappe.get_list(
+		"Organisation", filters={"name": organisation, "client": 1},
+		fields=["name", "organisation_name"], limit_page_length=1,
+	)
+	if not rows:
+		return None
+	return {"value": rows[0].name, "label": rows[0].organisation_name}
 
 
 
@@ -283,6 +336,11 @@ def FileEmailToRecord(
 		created or filed to.
 	"""
 	_GuardPickableDoctype(target_doctype)
+	organisationKind = ORGANISATION_TARGETS.get(target_doctype)
+	if organisationKind:
+		if int(create_new or 0):
+			frappe.throw(_("Select an existing organisation."), frappe.PermissionError)
+		target_doctype = "Organisation"
 
 	if int(create_new or 0) and message_id:
 		def createOnce() -> dict:
@@ -364,6 +422,11 @@ def FileEmailToRecord(
 				),
 				frappe.PermissionError,
 			)
+		isWrongOrganisation = organisationKind and not frappe.db.get_value(
+			"Organisation", target_name, organisationKind
+		)
+		if isWrongOrganisation:
+			frappe.throw(_("Select a matching organisation."), frappe.PermissionError)
 		if not shouldSaveEmail and not attachmentList and not commentText:
 			frappe.throw(_("Add a comment, or select the email and/or an attachment to file."))
 		recordDoctype, recordName = target_doctype, target_name
@@ -521,7 +584,8 @@ def AddSupplierSublabels(doctype: str, records: list[dict], results: list[dict])
 
 def _GuardPickableDoctype(doctype: str) -> None:
 	"""Reject any target not in the pickable allow-list (Task/To-Do included)."""
-	if doctype not in PSEUDO_TARGETS and doctype not in DEFAULT_PICKABLE_DOCTYPES:
+	if doctype not in PSEUDO_TARGETS and doctype not in DEFAULT_PICKABLE_DOCTYPES \
+		and doctype not in ORGANISATION_TARGETS:
 		frappe.throw(_("{0} is not available as a filing target.").format(doctype), frappe.PermissionError)
 
 
