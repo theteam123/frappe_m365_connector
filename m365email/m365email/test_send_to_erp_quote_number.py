@@ -143,7 +143,7 @@ class TestOncePerEmailKeepsTheNumber(unittest.TestCase):
 				"Supplier Quote", "", "Quote", "a@x.com", "", "", "", 1, "", 1, "", "", "[]",
 				"JOB-1", "", "MSG-1", "", "", "", "MBL105263",
 			)
-		self.assertEqual(inner.call_args.args[-1], "MBL105263")
+		self.assertEqual(inner.call_args.args[-3], "MBL105263")
 
 
 if __name__ == "__main__":
