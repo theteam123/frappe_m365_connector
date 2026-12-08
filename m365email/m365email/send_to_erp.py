@@ -51,6 +51,14 @@ SECONDARY_FIELDS = {
 	"Contact": "email_id",
 	"Candidate": "email_address",
 	"Employee": "work_email_address",
+	"Organisation": "email_address",
+	"Supplier": "email_id",
+}
+ORGANISATION_TARGETS = {"Client Organisation": "client", "Supplier Organisation": "supplier"}
+PERSON_EMAIL_FIELDS = {
+	"Candidate": ("email_address", "work_email_address"),
+	"Employee": ("personal_email_address", "work_email_address"),
+	"Supplier": ("email_id", "email_address"),
 }
 
 # Special pseudo-target: rather than an existing record, the user picks a person
@@ -70,8 +78,14 @@ TICKET_BODY_MAX_CHARS = 20000  # email text copied into the ticket description
 TICKET_UPLOAD_TIMEOUT_SECONDS = 120  # per attachment, when forwarding to the primary site
 TICKET_UPLOAD_METHOD = "support.support.page.helpdesk.data.ticket.UploadTicketAttachment"
 
+# Special pseudo-target: raise a Site Support Request (erp) from a client's email. The "record"
+# the user picks is the support Project; erp sets the number, task and notifications.
+# NOTE: Added for Paul, 2026-12-07 (decision 1: anything the mailbox did not raise by itself).
+SITE_SUPPORT_TARGET = "Site Support Request"
+SITE_SUPPORT_TARGET_LABEL = "Create site support request"
+
 # Targets that are not existing records to search, but something new to create.
-PSEUDO_TARGETS = (TASK_TARGET, TICKET_TARGET)
+PSEUDO_TARGETS = (TASK_TARGET, TICKET_TARGET, SITE_SUPPORT_TARGET)
 
 # "Create new" on a Supplier Quote raises a quote from the email (send_to_erp_procurement).
 SUPPLIER_QUOTE_TARGET = "Supplier Quote"
@@ -115,7 +129,11 @@ def GetPickableDoctypes() -> list[dict]:
 		List of {doctype, label} the user has read permission on, in picker order.
 	"""
 	pickable = []
+	hasOrganisation = bool(frappe.db.exists("DocType", "Organisation"))
+	hasOrganisation = hasOrganisation and frappe.has_permission("Organisation", "read")
 	for doctype in DEFAULT_PICKABLE_DOCTYPES:
+		if doctype == "Contact" or (doctype == "Supplier" and hasOrganisation):
+			continue  # Existing clients may still file against Contact; it is no longer in the picker.
 		if not frappe.db.exists("DocType", doctype):
 			continue
 
@@ -124,6 +142,10 @@ def GetPickableDoctypes() -> list[dict]:
 
 		pickable.append({"doctype": doctype, "label": _(doctype)})
 
+	if hasOrganisation:
+		for target, field in ORGANISATION_TARGETS.items():
+			pickable.append({"doctype": target, "label": _(field.title())})
+
 	if frappe.has_permission(TASK_TARGET, "create"):
 		pickable.append({"doctype": TASK_TARGET, "label": _(TASK_TARGET_LABEL)})
 
@@ -131,6 +153,11 @@ def GetPickableDoctypes() -> list[dict]:
 	hasTicketDoctype = frappe.db.exists("DocType", TICKET_TARGET)
 	if hasTicketDoctype and frappe.has_permission(TICKET_TARGET, "create"):
 		pickable.append({"doctype": TICKET_TARGET, "label": _(TICKET_TARGET_LABEL)})
+
+	# Sites without erp's Site Support Request have no such option.
+	hasSiteSupportDoctype = frappe.db.exists("DocType", SITE_SUPPORT_TARGET)
+	if hasSiteSupportDoctype and frappe.has_permission(SITE_SUPPORT_TARGET, "create"):
+		pickable.append({"doctype": SITE_SUPPORT_TARGET, "label": _(SITE_SUPPORT_TARGET_LABEL)})
 
 	return pickable
 
@@ -154,6 +181,9 @@ def SearchTargets(target_doctype: Optional[str] = None, txt: str = "") -> list[d
 		frappe.throw(_("No target type was provided."))
 
 	_GuardPickableDoctype(doctype)
+	organisationKind = ORGANISATION_TARGETS.get(doctype)
+	if organisationKind:
+		doctype = "Organisation"
 
 	# The Task/To-Do target searches people to assign to, not existing records.
 	if doctype == TASK_TARGET:
@@ -162,6 +192,10 @@ def SearchTargets(target_doctype: Optional[str] = None, txt: str = "") -> list[d
 	# The support-ticket target lists ticket types, not existing tickets.
 	if doctype == TICKET_TARGET:
 		return SearchTicketTypes(txt)
+
+	# The site support target lists the Projects that take requests.
+	if doctype == SITE_SUPPORT_TARGET:
+		return SearchSupportProjects(txt)
 
 	if not frappe.has_permission(doctype, "read"):
 		frappe.throw(_("You do not have access to {0}").format(_(doctype)), frappe.PermissionError)
@@ -183,9 +217,14 @@ def SearchTargets(target_doctype: Optional[str] = None, txt: str = "") -> list[d
 		orFilters["name"] = ["like", f"%{searchText}%"]
 		if titleField and titleField != "name":
 			orFilters[titleField] = ["like", f"%{searchText}%"]
+		searchFields = PERSON_EMAIL_FIELDS.get(doctype, (secondaryField,))
+		for field in searchFields:
+			if field and frappe.get_meta(doctype).has_field(field):
+				orFilters[field] = ["like", f"%{searchText}%"]
 
 	records = frappe.get_list(
 		doctype,
+		filters={organisationKind: 1} if organisationKind else None,
 		or_filters=orFilters or None,
 		fields=fields,
 		limit_page_length=MAX_SEARCH_RESULTS,
@@ -195,7 +234,36 @@ def SearchTargets(target_doctype: Optional[str] = None, txt: str = "") -> list[d
 	results = [_FormatSearchRow(row, titleField, secondaryField) for row in records]
 	if doctype in SUPPLIER_SUBLABEL_DOCTYPES:
 		AddSupplierSublabels(doctype, records, results)
+	if organisationKind == "supplier" and "@" in searchText:
+		contactName = people.FindContactForEmail(searchText)
+		supplier = people.GuessSupplier(contactName, searchText)
+		if supplier and all(row["value"] != supplier["value"] for row in results):
+			results.insert(0, {**supplier, "sublabel": searchText})
+		results = results[:MAX_SEARCH_RESULTS]
+	if organisationKind == "client" and "@" in searchText:
+		client = FindClientForSender(searchText)
+		if client and all(row["value"] != client["value"] for row in results):
+			results.insert(0, {**client, "sublabel": searchText})
+		results = results[:MAX_SEARCH_RESULTS]
 	return results
+
+
+
+def FindClientForSender(email: str) -> "dict | None":
+	"""Resolve a readable sender contact's company through the normal organisation permissions."""
+	contactName = people.FindContactForEmail(email)
+	if not contactName:
+		return None
+	organisation = frappe.db.get_value("Contact", contactName, "company_name")
+	if not organisation:
+		return None
+	rows = frappe.get_list(
+		"Organisation", filters={"name": organisation, "client": 1},
+		fields=["name", "organisation_name"], limit_page_length=1,
+	)
+	if not rows:
+		return None
+	return {"value": rows[0].name, "label": rows[0].organisation_name}
 
 
 
@@ -221,6 +289,8 @@ def FileEmailToRecord(
 	submission: str = "",
 	activity: str = "",
 	supplier_quote_number: str = "",
+	severity: str = "",
+	add_sender_as_contact: int = 0,
 ) -> dict:
 	"""File an email and/or its attachments against a record or a new task.
 
@@ -257,22 +327,32 @@ def FileEmailToRecord(
 			imported line goes under it (Paul, 2026-11-23).
 		supplier_quote_number: For "create new" Supplier Quote, the supplier's own quote number.
 			When blank it is read from the email and its PDFs (Paul, 2026-12-02).
+		severity: For a Site Support Request, High, Med or Low (Med when blank).
+		add_sender_as_contact: For a Site Support Request, 1 to make the sender a Support
+			Client Contact on the Project, so their next email raises a request by itself.
 
 	Returns:
 		{success, communication, files, message, record, record_url} describing what was
 		created or filed to.
 	"""
 	_GuardPickableDoctype(target_doctype)
+	organisationKind = ORGANISATION_TARGETS.get(target_doctype)
+	if organisationKind:
+		if int(create_new or 0):
+			frappe.throw(_("Select an existing organisation."), frappe.PermissionError)
+		target_doctype = "Organisation"
 
 	if int(create_new or 0) and message_id:
 		def createOnce() -> dict:
 			return FileEmailToRecord(
 				target_doctype, target_name, subject, sender, recipients, sent_date, body_html,
 				save_email, comment, create_new, new_name, new_email, attachments, project, supplier,
-				"", contact, submission, activity, supplier_quote_number,
+				"", contact, submission, activity, supplier_quote_number, severity,
+				add_sender_as_contact,
 			)
 		# NOTE: The job is part of the key, so a quote for a second job is not mistaken for a repeat.
-		return RunOncePerEmail(f"create-{target_doctype}-{project}", message_id, createOnce)
+		guardKey = target_name if target_doctype == SITE_SUPPORT_TARGET else project
+		return RunOncePerEmail(f"create-{target_doctype}-{guardKey}", message_id, createOnce)
 
 	shouldSaveEmail = bool(int(save_email or 0))
 	attachmentList = _ParseAttachments(attachments)
@@ -304,6 +384,10 @@ def FileEmailToRecord(
 	if isTask:
 		recordDoctype, recordName, communicationName = CreateTaskFromEmail(
 			target_name, commentText, emailFields, shouldSaveEmail,
+		)
+	elif target_doctype == SITE_SUPPORT_TARGET:
+		recordDoctype, recordName = CreateSiteSupportRequestFromEmail(
+			target_name, emailFields, severity, bool(int(add_sender_as_contact or 0)),
 		)
 	elif shouldCreateNew:
 		if target_doctype == SUPPLIER_QUOTE_TARGET:
@@ -338,6 +422,11 @@ def FileEmailToRecord(
 				),
 				frappe.PermissionError,
 			)
+		isWrongOrganisation = organisationKind and not frappe.db.get_value(
+			"Organisation", target_name, organisationKind
+		)
+		if isWrongOrganisation:
+			frappe.throw(_("Select a matching organisation."), frappe.PermissionError)
 		if not shouldSaveEmail and not attachmentList and not commentText:
 			frappe.throw(_("Add a comment, or select the email and/or an attachment to file."))
 		recordDoctype, recordName = target_doctype, target_name
@@ -495,7 +584,8 @@ def AddSupplierSublabels(doctype: str, records: list[dict], results: list[dict])
 
 def _GuardPickableDoctype(doctype: str) -> None:
 	"""Reject any target not in the pickable allow-list (Task/To-Do included)."""
-	if doctype not in PSEUDO_TARGETS and doctype not in DEFAULT_PICKABLE_DOCTYPES:
+	if doctype not in PSEUDO_TARGETS and doctype not in DEFAULT_PICKABLE_DOCTYPES \
+		and doctype not in ORGANISATION_TARGETS:
 		frappe.throw(_("{0} is not available as a filing target.").format(doctype), frappe.PermissionError)
 
 
@@ -1081,6 +1171,59 @@ def SearchTicketTypes(txt: str) -> list[dict]:
 		for ticketType in GetTicketTypes()
 		if searchText in ticketType.lower()
 	]
+
+
+
+def SearchSupportProjects(txt: str) -> list[dict]:
+	"""Projects that take site support requests, for the add-in picker (never the record key)."""
+	searchText = (txt or "").strip()
+	orFilters = {}
+	if searchText:
+		orFilters["project"] = ["like", f"%{searchText}%"]
+		orFilters["project_code"] = ["like", f"%{searchText}%"]
+	projects = frappe.get_list(
+		"Project",
+		filters={"is_support_project": 1},
+		or_filters=orFilters or None,
+		fields=["name", "project", "is_current_support_project"],
+		order_by="is_current_support_project desc, project_code desc",
+		limit_page_length=MAX_SEARCH_RESULTS,
+	)
+	return [
+		{
+			"value": row.name,
+			"label": row.project or _("Unnamed project"),
+			"sublabel": _("Current support project") if row.is_current_support_project else "",
+		}
+		for row in projects
+	]
+
+
+
+def CreateSiteSupportRequestFromEmail(
+	project: str,
+	email: dict,
+	severity: str,
+	shouldAddSender: bool,
+) -> tuple:
+	"""Raise a Site Support Request on the picked Project; erp applies every rule.
+
+	Returns:
+		(doctype, name) of the new request, for the shared filing steps that follow.
+	"""
+	from erp.projects.site_support.email_intake import CreateRequestFromAddin
+
+	senderName, senderEmail = frappe.utils.parse_addr(email.get("sender") or "")
+	requestName = CreateRequestFromAddin(
+		project,
+		email.get("subject") or "",
+		senderEmail or "",
+		senderName or "",
+		email.get("body_html"),
+		severity,
+		shouldAddSender,
+	)
+	return SITE_SUPPORT_TARGET, requestName
 
 
 

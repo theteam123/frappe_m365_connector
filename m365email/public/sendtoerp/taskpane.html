@@ -6,7 +6,7 @@
 	<title>Send to ERP</title>
 	<script src="https://appsforoffice.microsoft.com/lib/1.1/hosted/office.js"></script>
 	<script src="msal-browser.min.js"></script>
-	<link rel="stylesheet" href="taskpane.css?v=14" />
+	<link rel="stylesheet" href="taskpane.css?v=16" />
 </head>
 <body>
 	<main id="app">
@@ -114,6 +114,18 @@
 				</div>
 			</fieldset>
 
+			<fieldset id="supportFields" class="hidden">
+				<legend>Site support request</legend>
+				<label for="supportSeverity">Severity</label>
+				<select id="supportSeverity">
+					<option value="High">High</option>
+					<option value="Med" selected>Med</option>
+					<option value="Low">Low</option>
+				</select>
+				<label class="check"><input id="supportAddSender" type="checkbox" /> Add the sender as a Support Client Contact</label>
+				<p class="muted hint">Their next email to the support mailbox then raises a request by itself.</p>
+			</fieldset>
+
 			<fieldset>
 				<legend>Comment <span class="muted">(optional)</span></legend>
 				<textarea id="comment" rows="2" placeholder="Add a note…"></textarea>
@@ -125,6 +137,6 @@
 		</section>
 	</main>
 
-	<script src="taskpane.js?v=14"></script>
+	<script src="taskpane.js?v=16"></script>
 </body>
 </html>

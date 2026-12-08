@@ -1,10 +1,32 @@
 :root {
-	--accent: #3fd921;          /* SGC green */
-	--accent-ink: #0f3d0a;      /* dark green text for contrast on the bright accent */
-	--border: #d1d5db;
-	--muted: #6b7280;
-	--error: #b91c1c;
-	--ok: #047857;
+	/* The add-in is outside Desk, so it uses the SGC design tokens here as well. */
+	--page: #ffffff;
+	--card: #ffffff;
+	--field: #ffffff;
+	--ink: #1d2a22;
+	--accent: #008400;
+	--accent-ink: #ffffff;
+	--border: #87958c;
+	--line: #dbe6de;
+	--soft: #e4f5e9;
+	--muted: #545959;
+	--error: #b42318;
+	--ok: #005b00;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--page: #202422;
+		--card: #2a2f2c;
+		--field: #232725;
+		--ink: #e6eee9;
+		--border: #7d8a83;
+		--line: #3a413d;
+		--soft: #284232;
+		--muted: #b0bbb5;
+		--error: #ff9b90;
+		--ok: #86dc92;
+	}
 }
 
 * { box-sizing: border-box; }
@@ -14,7 +36,8 @@ body {
 	font-size: 14px;
 	margin: 0;
 	padding: 12px;
-	color: #111827;
+	color: var(--ink);
+	background: var(--page);
 }
 
 h1 { font-size: 16px; margin: 4px 0 12px; }
@@ -31,6 +54,9 @@ input[type="text"], input[type="email"], input[type="password"], input[type="dat
 	border: 1px solid var(--border);
 	border-radius: 6px;
 	font-size: 14px;
+	background: var(--field);
+	color: var(--ink);
+	min-height: 36px;
 }
 
 textarea { font-family: inherit; resize: vertical; }
@@ -39,7 +65,7 @@ button.primary {
 	width: 100%;
 	margin-top: 14px;
 	padding: 9px;
-	background: var(--accent);
+	background: linear-gradient(#008400, #007400);
 	color: var(--accent-ink);
 	border: 0;
 	border-radius: 6px;
@@ -66,16 +92,16 @@ button.link:hover { text-decoration: underline; }
    hidden link button (Create new, Open in ERP, Clear) still showed. */
 button.link.hidden { display: none; }
 
-fieldset { border: 1px solid var(--border); border-radius: 8px; margin: 12px 0; padding: 8px 12px 12px; }
+fieldset { background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin: 12px 0; padding: 8px 12px 12px; }
 
-legend { font-weight: 600; padding: 0 4px; }
+legend { font-weight: 600; padding: 4px 10px; background: var(--soft); border-radius: 6px; }
 
 .muted { color: var(--muted); }
 .error { color: var(--error); min-height: 16px; }
 .status { min-height: 16px; }
 .status.ok {
 	color: var(--ok);
-	background: #ecfdf5;
+	background: var(--soft);
 	border-left: 4px solid var(--ok);
 	border-radius: 6px;
 	padding: 8px 12px;
@@ -90,12 +116,12 @@ legend { font-weight: 600; padding: 0 4px; }
 .results li { padding: 7px 8px; border: 1px solid var(--border); border-top: 0; cursor: pointer; }
 .results li:first-child { border-top: 1px solid var(--border); border-radius: 6px 6px 0 0; }
 .results li:last-child { border-radius: 0 0 6px 6px; }
-.results li:hover { background: #eff6ff; }
+.results li:hover { background: var(--soft); }
 .results li.result-message { color: var(--muted); cursor: default; }
 .results li.result-message:hover { background: transparent; }
 .result-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
-.chosen { margin-top: 8px; padding: 7px 8px; background: #ecfdf5; border-radius: 6px; }
+.chosen { margin-top: 8px; padding: 7px 8px; background: var(--soft); border-radius: 6px; }
 
 .topbar { display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
 
@@ -111,9 +137,9 @@ legend { font-weight: 600; padding: 0 4px; }
 }
 .topbar .env { margin-bottom: 0; }
 .topbar .topbar-action { display: inline; margin-left: auto; padding: 0; font-size: 12px; }
-.env--prod { background: #ecfdf5; color: var(--ok); }
+.env--prod { background: var(--soft); color: var(--ok); }
 .env--staging { background: #fef3c7; color: #92400e; }
-.env--unknown { background: #f3f4f6; color: var(--muted); }
+.env--unknown { background: var(--card); color: var(--muted); }
 .hint { font-size: 12px; margin: 2px 0 4px; }
 .results li.result-heading { color: var(--muted); font-size: 12px; cursor: default; background: transparent; }
 
@@ -121,7 +147,7 @@ legend { font-weight: 600; padding: 0 4px; }
 .question {
 	margin-top: 8px;
 	padding: 8px 12px;
-	background: #ecfdf5;
+	background: var(--soft);
 	border-left: 4px solid var(--ok);
 	border-radius: 6px;
 }
@@ -130,7 +156,7 @@ legend { font-weight: 600; padding: 0 4px; }
 button.secondary {
 	min-height: 32px;
 	padding: 6px 14px;
-	background: #fff;
+	background: var(--card);
 	color: var(--ok);
 	border: 1px solid var(--ok);
 	border-radius: 6px;
@@ -138,5 +164,5 @@ button.secondary {
 	font-weight: 600;
 	cursor: pointer;
 }
-button.secondary:hover { background: #d1fae5; }
+button.secondary:hover { background: var(--soft); }
 button.secondary:focus-visible, button.link:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
