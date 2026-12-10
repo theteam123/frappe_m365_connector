@@ -36,6 +36,9 @@ const CREATABLE_TYPES = {
 };
 const PROJECT_TYPE = "Project"; // a new Supplier Quote's job is picked from Projects
 const CONTACT_TYPE = "Contact";
+const SENDER_SEARCH_TYPES = [
+	"Candidate", "Employee", "Client Organisation", "Supplier Organisation", "Supplier",
+];
 // Types that ARE a person (or a task), so they get no separate contact picker (Paul,
 // 2026-11-07: every other option lets the user say which Contact the email is about).
 const NO_CONTACT_PICKER_TYPES = ["Contact", "Candidate", "Employee", "ToDo"];
@@ -72,6 +75,7 @@ const state = {
 	activity: null, // {value, label, submission} — optional: the activity every line goes under
 	supplier: null, // {value, label} — the supplier for a new Supplier Quote, when picked or known
 	suggestionRun: 0, // increments per PO suggestion, so a stale reply is ignored
+	searchRun: 0, // invalidates results as soon as the user changes the query or target
 	senderName: "", // the person the email is from: a forwarded email's original sender
 	senderEmail: "", // that person's address
 	person: null, // {name, email, is_forwarded, is_internal} — the server's best guess
@@ -497,6 +501,8 @@ const QUOTE_BUTTON_TEXT = "Create supplier quote";
 // raising a support ticket.
 function updateModeForType() {
 	clearDone();
+	clearTimeout(searchTimer);
+	state.searchRun += 1;
 	const doctype = $("doctype").value;
 	const modeText = MODE_TEXT[doctype] || RECORD_MODE_TEXT;
 	$("findLabel").textContent = modeText.find;
@@ -528,8 +534,8 @@ function updateModeForType() {
 
 	// There are only a handful of ticket types, so list them straight away.
 	if (doctype === TICKET_TYPE) runSearch("");
-	// For Contact, look up the person the email is about straight away.
-	if (doctype === CONTACT_TYPE && state.senderEmail) {
+	// Keep the sender's email when switching between the supported person and organisation types.
+	if (SENDER_SEARCH_TYPES.includes(doctype) && state.senderEmail) {
 		$("search").value = state.senderEmail;
 		runSearch(state.senderEmail);
 	}
@@ -917,6 +923,7 @@ function showPersonEdit(createWord) {
 let searchTimer = null;
 function onSearchInput() {
 	clearTimeout(searchTimer);
+	state.searchRun += 1;
 	const txt = $("search").value.trim();
 	const isTicket = $("doctype").value === TICKET_TYPE;
 	// Ticket types are a short list: an empty box shows them all again.
@@ -964,17 +971,19 @@ function renderResultRows(doctype, rows) {
 
 async function runSearch(txt) {
 	const doctype = $("doctype").value;
+	const searchRun = ++state.searchRun;
 	setResultsMessage("Searching…");
 	try {
 		const rows = await apiGet("SearchTargets", { target_doctype: doctype, txt });
 		// The user switched type while this search was in flight: drop the stale results.
-		if ($("doctype").value !== doctype) return;
+		if ($("doctype").value !== doctype || state.searchRun !== searchRun) return;
 		if (!rows || !rows.length) {
 			setResultsMessage("No matches found.");
 			return;
 		}
 		renderResultRows(doctype, rows);
 	} catch (e) {
+		if (state.searchRun !== searchRun) return;
 		setResultsMessage("Search error: " + (e.message || e));
 	}
 }
