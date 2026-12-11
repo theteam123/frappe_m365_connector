@@ -70,8 +70,14 @@ TICKET_BODY_MAX_CHARS = 20000  # email text copied into the ticket description
 TICKET_UPLOAD_TIMEOUT_SECONDS = 120  # per attachment, when forwarding to the primary site
 TICKET_UPLOAD_METHOD = "support.support.page.helpdesk.data.ticket.UploadTicketAttachment"
 
+# Special pseudo-target: raise a Site Support Request (erp) from a client's email. The "record"
+# the user picks is the support Project; erp sets the number, task and notifications.
+# NOTE: Added for Paul, 2026-12-07 (decision 1: anything the mailbox did not raise by itself).
+SITE_SUPPORT_TARGET = "Site Support Request"
+SITE_SUPPORT_TARGET_LABEL = "Create site support request"
+
 # Targets that are not existing records to search, but something new to create.
-PSEUDO_TARGETS = (TASK_TARGET, TICKET_TARGET)
+PSEUDO_TARGETS = (TASK_TARGET, TICKET_TARGET, SITE_SUPPORT_TARGET)
 
 # "Create new" on a Supplier Quote raises a quote from the email (send_to_erp_procurement).
 SUPPLIER_QUOTE_TARGET = "Supplier Quote"
@@ -132,6 +138,11 @@ def GetPickableDoctypes() -> list[dict]:
 	if hasTicketDoctype and frappe.has_permission(TICKET_TARGET, "create"):
 		pickable.append({"doctype": TICKET_TARGET, "label": _(TICKET_TARGET_LABEL)})
 
+	# Sites without erp's Site Support Request have no such option.
+	hasSiteSupportDoctype = frappe.db.exists("DocType", SITE_SUPPORT_TARGET)
+	if hasSiteSupportDoctype and frappe.has_permission(SITE_SUPPORT_TARGET, "create"):
+		pickable.append({"doctype": SITE_SUPPORT_TARGET, "label": _(SITE_SUPPORT_TARGET_LABEL)})
+
 	return pickable
 
 
@@ -162,6 +173,10 @@ def SearchTargets(target_doctype: Optional[str] = None, txt: str = "") -> list[d
 	# The support-ticket target lists ticket types, not existing tickets.
 	if doctype == TICKET_TARGET:
 		return SearchTicketTypes(txt)
+
+	# The site support target lists the Projects that take requests.
+	if doctype == SITE_SUPPORT_TARGET:
+		return SearchSupportProjects(txt)
 
 	if not frappe.has_permission(doctype, "read"):
 		frappe.throw(_("You do not have access to {0}").format(_(doctype)), frappe.PermissionError)
@@ -221,6 +236,8 @@ def FileEmailToRecord(
 	submission: str = "",
 	activity: str = "",
 	supplier_quote_number: str = "",
+	severity: str = "",
+	add_sender_as_contact: int = 0,
 ) -> dict:
 	"""File an email and/or its attachments against a record or a new task.
 
@@ -257,6 +274,9 @@ def FileEmailToRecord(
 			imported line goes under it (Paul, 2026-11-23).
 		supplier_quote_number: For "create new" Supplier Quote, the supplier's own quote number.
 			When blank it is read from the email and its PDFs (Paul, 2026-12-02).
+		severity: For a Site Support Request, High, Med or Low (Med when blank).
+		add_sender_as_contact: For a Site Support Request, 1 to make the sender a Support
+			Client Contact on the Project, so their next email raises a request by itself.
 
 	Returns:
 		{success, communication, files, message, record, record_url} describing what was
@@ -269,10 +289,12 @@ def FileEmailToRecord(
 			return FileEmailToRecord(
 				target_doctype, target_name, subject, sender, recipients, sent_date, body_html,
 				save_email, comment, create_new, new_name, new_email, attachments, project, supplier,
-				"", contact, submission, activity, supplier_quote_number,
+				"", contact, submission, activity, supplier_quote_number, severity,
+				add_sender_as_contact,
 			)
 		# NOTE: The job is part of the key, so a quote for a second job is not mistaken for a repeat.
-		return RunOncePerEmail(f"create-{target_doctype}-{project}", message_id, createOnce)
+		guardKey = target_name if target_doctype == SITE_SUPPORT_TARGET else project
+		return RunOncePerEmail(f"create-{target_doctype}-{guardKey}", message_id, createOnce)
 
 	shouldSaveEmail = bool(int(save_email or 0))
 	attachmentList = _ParseAttachments(attachments)
@@ -304,6 +326,10 @@ def FileEmailToRecord(
 	if isTask:
 		recordDoctype, recordName, communicationName = CreateTaskFromEmail(
 			target_name, commentText, emailFields, shouldSaveEmail,
+		)
+	elif target_doctype == SITE_SUPPORT_TARGET:
+		recordDoctype, recordName = CreateSiteSupportRequestFromEmail(
+			target_name, emailFields, severity, bool(int(add_sender_as_contact or 0)),
 		)
 	elif shouldCreateNew:
 		if target_doctype == SUPPLIER_QUOTE_TARGET:
@@ -1081,6 +1107,59 @@ def SearchTicketTypes(txt: str) -> list[dict]:
 		for ticketType in GetTicketTypes()
 		if searchText in ticketType.lower()
 	]
+
+
+
+def SearchSupportProjects(txt: str) -> list[dict]:
+	"""Projects that take site support requests, for the add-in picker (never the record key)."""
+	searchText = (txt or "").strip()
+	orFilters = {}
+	if searchText:
+		orFilters["project"] = ["like", f"%{searchText}%"]
+		orFilters["project_code"] = ["like", f"%{searchText}%"]
+	projects = frappe.get_list(
+		"Project",
+		filters={"is_support_project": 1},
+		or_filters=orFilters or None,
+		fields=["name", "project", "is_current_support_project"],
+		order_by="is_current_support_project desc, project_code desc",
+		limit_page_length=MAX_SEARCH_RESULTS,
+	)
+	return [
+		{
+			"value": row.name,
+			"label": row.project or _("Unnamed project"),
+			"sublabel": _("Current support project") if row.is_current_support_project else "",
+		}
+		for row in projects
+	]
+
+
+
+def CreateSiteSupportRequestFromEmail(
+	project: str,
+	email: dict,
+	severity: str,
+	shouldAddSender: bool,
+) -> tuple:
+	"""Raise a Site Support Request on the picked Project; erp applies every rule.
+
+	Returns:
+		(doctype, name) of the new request, for the shared filing steps that follow.
+	"""
+	from erp.projects.site_support.email_intake import CreateRequestFromAddin
+
+	senderName, senderEmail = frappe.utils.parse_addr(email.get("sender") or "")
+	requestName = CreateRequestFromAddin(
+		project,
+		email.get("subject") or "",
+		senderEmail or "",
+		senderName or "",
+		email.get("body_html"),
+		severity,
+		shouldAddSender,
+	)
+	return SITE_SUPPORT_TARGET, requestName
 
 
 
