@@ -26,6 +26,7 @@ const SEARCH_DEBOUNCE_MS = 250;
 const MIN_SEARCH_CHARS = 1;
 const TASK_TYPE = "ToDo"; // the "Task / To-Do" target searches people, not records
 const TICKET_TYPE = "Support Ticket"; // the "Create support ticket" target lists ticket types
+const SUPPORT_TYPE = "Site Support Request"; // lists support Projects; erp numbers the request
 const QUOTE_TYPE = "Supplier Quote"; // "create new" raises a quote for a job (Paul, 2026-11-06)
 const ORDER_TYPE = "Purchase Order"; // the PO is suggested from the email; can enter an invoice
 // Targets that offer "create new" from the email's sender, with the word used in the panel.
@@ -38,7 +39,8 @@ const PROJECT_TYPE = "Project"; // a new Supplier Quote's job is picked from Pro
 const CONTACT_TYPE = "Contact";
 // Types that ARE a person (or a task), so they get no separate contact picker (Paul,
 // 2026-11-07: every other option lets the user say which Contact the email is about).
-const NO_CONTACT_PICKER_TYPES = ["Contact", "Candidate", "Employee", "ToDo"];
+// A site support request records its sender itself, so it has none either.
+const NO_CONTACT_PICKER_TYPES = ["Contact", "Candidate", "Employee", "ToDo", SUPPORT_TYPE];
 const DATE_PART_WIDTH = 2; // month and day in YYYY-MM-DD
 const PDF_NAME_PATTERN = /\.pdf$/i;
 const INVOICE_WORD_PATTERN = /invoice/i;
@@ -483,6 +485,11 @@ const MODE_TEXT = {
 		placeholder: "Filter ticket types…",
 		button: "Create support ticket",
 	},
+	[SUPPORT_TYPE]: {
+		find: "Support project",
+		placeholder: "Filter support projects…",
+		button: "Create site support request",
+	},
 };
 const RECORD_MODE_TEXT = {
 	find: "Find record",
@@ -509,6 +516,7 @@ function updateModeForType() {
 	hide("quoteQuestion");
 	hide("quoteFields");
 	hide("invoiceFields");
+	hide("supportFields");
 	hide("openRecord");
 	hide("personEdit");
 	state.target = null;
@@ -527,7 +535,8 @@ function updateModeForType() {
 	}
 
 	// There are only a handful of ticket types, so list them straight away.
-	if (doctype === TICKET_TYPE) runSearch("");
+	// Support projects are a short list too.
+	if (doctype === TICKET_TYPE || doctype === SUPPORT_TYPE) runSearch("");
 	// For Contact, look up the person the email is about straight away.
 	if (doctype === CONTACT_TYPE && state.senderEmail) {
 		$("search").value = state.senderEmail;
@@ -918,9 +927,10 @@ let searchTimer = null;
 function onSearchInput() {
 	clearTimeout(searchTimer);
 	const txt = $("search").value.trim();
-	const isTicket = $("doctype").value === TICKET_TYPE;
-	// Ticket types are a short list: an empty box shows them all again.
-	if (!isTicket && txt.length < MIN_SEARCH_CHARS) {
+	const doctype = $("doctype").value;
+	const isShortList = doctype === TICKET_TYPE || doctype === SUPPORT_TYPE;
+	// Ticket types and support projects are short lists: an empty box shows them all again.
+	if (!isShortList && txt.length < MIN_SEARCH_CHARS) {
 		$("results").innerHTML = "";
 		return;
 	}
@@ -991,6 +1001,8 @@ function chooseTarget(doctype, row) {
 	show("chosen");
 	// A chosen order can take the email as its supplier invoice.
 	if (doctype === ORDER_TYPE) show("invoiceFields");
+	// A support project takes the request's severity and whether to remember the sender.
+	if (doctype === SUPPORT_TYPE) show("supportFields");
 	refreshFileButton();
 }
 
@@ -1005,6 +1017,8 @@ function refreshFileButton() {
 	let hasContent = hasAttachmentsSelected || wantsEmail || hasComment;
 	if (doctype === TASK_TYPE) hasContent = true;
 	if (doctype === TICKET_TYPE) hasContent = wantsEmail || hasComment;
+	// A site support request is described by the email itself, so the project is enough.
+	if (doctype === SUPPORT_TYPE) hasContent = true;
 	// A new quote needs its job; an invoice needs the supplier's invoice number.
 	const isNewQuote = doctype === QUOTE_TYPE && state.target && state.target.create;
 	// The supplier's quote number is not needed: a blank one is read from the email and its
@@ -1068,6 +1082,7 @@ async function onFile() {
 
 function fileToRecord(common) {
 	const isCreate = state.target.create === true;
+	const isSupport = state.target.doctype === SUPPORT_TYPE;
 	return apiPost(
 		"FileEmailToRecord",
 		Object.assign(
@@ -1083,6 +1098,8 @@ function fileToRecord(common) {
 				activity: isCreate && state.activity ? state.activity.value : "",
 				supplier: isCreate && state.supplier ? state.supplier.value : "",
 				supplier_quote_number: isCreate ? $("supplierQuoteNumber").value.trim() : "",
+				severity: isSupport ? $("supportSeverity").value : "",
+				add_sender_as_contact: isSupport && $("supportAddSender").checked ? 1 : 0,
 			},
 			common
 		)
